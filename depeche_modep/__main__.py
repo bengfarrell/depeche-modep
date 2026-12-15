@@ -1,0 +1,42 @@
+import argparse
+import os
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Native MODEP touchscreen controller")
+    parser.add_argument("--backend", choices=("mock", "modep"), default="mock")
+    parser.add_argument("--server", help="Actual MOD-UI base URL, e.g. http://modep.local")
+    parser.add_argument("--size", default="800x480", help="Window size WIDTHxHEIGHT")
+    parser.add_argument("--fullscreen", action="store_true")
+    args = parser.parse_args()
+    if args.backend == "modep" and not args.server:
+        parser.error("--server is required with --backend modep")
+    if args.backend == "mock" and args.server:
+        parser.error("--server only applies to --backend modep")
+    try:
+        width, height = (int(value) for value in args.size.lower().split("x"))
+        if width < 480 or height < 320:
+            raise ValueError
+    except ValueError:
+        parser.error("--size must be WIDTHxHEIGHT, at least 480x320")
+    if args.server:
+        from .modep import server_urls
+        try:
+            server_urls(args.server)
+        except ValueError as error:
+            parser.error(str(error))
+
+    os.environ.setdefault("KIVY_NO_ARGS", "1")
+    from kivy.config import Config
+    Config.set("graphics", "width", str(width))
+    Config.set("graphics", "height", str(height))
+    Config.set("graphics", "fullscreen", "auto" if args.fullscreen else "0")
+    Config.set("kivy", "keyboard_mode", "systemanddock" if args.fullscreen else "system")
+    Config.set("input", "mouse", "mouse,disable_multitouch")
+
+    from .ui import PedalboardApp
+    PedalboardApp(backend_name=args.backend, server=args.server).run()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "depeche-modep"
+version = "0.1.0"
+description = "A native touchscreen control surface for MODEP"
+requires-python = ">=3.9"
+dependencies = [
+    "Kivy>=2.3.1,<3",
+    "websocket-client>=1.8,<2",
+]
+
+[project.scripts]
+depeche-modep = "depeche_modep.__main__:main"
+
+[tool.setuptools.packages.find]
+include = ["depeche_modep*"]
+
