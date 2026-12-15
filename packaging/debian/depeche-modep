@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+
+python=/opt/depeche-modep/venv/bin/python
+if [ ! -x "$python" ]; then
+    echo "Depeche MODEP runtime is missing. Run the companion install-on-pi.sh first." >&2
+    exit 1
+fi
+
+exec "$python" -m depeche_modep "$@"

@@ -5,8 +5,18 @@ from typing import Dict, Optional, Tuple
 from uuid import uuid4
 
 from .backend import AddPlugin, Listener, Publisher
-from .model import InstalledPlugin, Parameter, Pedalboard, Plugin, PluginWiring, Port, State
+from .model import InstalledPlugin, Parameter, Pedalboard, Plugin, PluginPreset, PluginWiring, Port, State
 from .routing import connection_ports, new_plugin_position, plugin_connections, rewire_connections
+
+
+SYNTH_PRESETS = (
+    (PluginPreset("urn:mock:synth:keys", "Neon Keys"),
+     {"wave": 0, "cutoff": 3200, "resonance": 0.2, "attack": 0.01}),
+    (PluginPreset("urn:mock:synth:pad", "Glass Pad"),
+     {"wave": 3, "cutoff": 1800, "resonance": 0.4, "attack": 0.8}),
+    (PluginPreset("urn:mock:synth:lead", "Pulse Lead"),
+     {"wave": 2, "cutoff": 6400, "resonance": 0.6, "attack": 0.005}),
+)
 
 
 class MockBackend(Publisher):
@@ -133,6 +143,8 @@ class MockBackend(Publisher):
                     Port(instance + "/out", "Audio Out", "audio", False),
                 ),
             )
+            if key == "synth":
+                self.state.plugins[instance].presets = tuple(preset for preset, _ in SYNTH_PRESETS)
             self._templates[f"urn:mock:{key}"] = deepcopy(self.state.plugins[instance])
             self.state.connections.append((previous, instance + "/in"))
             previous = instance + "/out"
@@ -189,6 +201,28 @@ class MockBackend(Publisher):
             InstalledPlugin(plugin.uri, plugin.name, plugin.category)
             for plugin in self._templates.values()
         ]
+        self.publish()
+
+    def load_preset(self, instance: str, uri: str) -> None:
+        if not self.state.ready or self.state.resync_required:
+            self.state.error = "Cannot load a preset while disconnected, loading, or awaiting resync"
+            self.publish()
+            return
+        try:
+            plugin = self.state.plugins[instance]
+            if not any(preset.uri == uri for preset in plugin.presets):
+                raise ValueError("The selected preset is not available for this pedal")
+            values = next((values for preset, values in SYNTH_PRESETS if preset.uri == uri), None)
+            if values is None:
+                raise ValueError("No demo data is available for this preset")
+            plugin.values.update({
+                symbol: plugin.parameters[symbol].clamp(value) for symbol, value in values.items()
+            })
+            plugin.preset = uri
+            self.state.modified = True
+            self.state.error = ""
+        except (KeyError, ValueError) as error:
+            self.state.error = f"Cannot load mock preset: {error}"
         self.publish()
 
     def inspect_plugin(self, uri: str) -> str:

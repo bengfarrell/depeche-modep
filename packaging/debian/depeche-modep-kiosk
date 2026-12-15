@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+
+config=${XDG_CONFIG_HOME:-"$HOME/.config"}/depeche-modep
+case "$config" in
+    /*) ;;
+    *) echo "XDG_CONFIG_HOME must be absolute." >&2; exit 1 ;;
+esac
+if [ "$#" -gt 1 ]; then
+    echo "Usage: depeche-modep-kiosk [--disable]" >&2
+    exit 1
+fi
+case "${1:-}" in
+    --disable)
+        rm -f -- "$config/kiosk-server"
+        echo "Kiosk startup disabled for this user. An active session is not stopped."
+        exit 0
+        ;;
+    "") ;;
+    *) echo "Usage: depeche-modep-kiosk [--disable]" >&2; exit 1 ;;
+esac
+
+if [ "$(id -u)" = 0 ] || [ -n "${SSH_CONNECTION:-}${SSH_TTY:-}${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] ||
+        [ "$(tty)" != /dev/tty1 ]; then
+    echo "Run the kiosk as your normal user at the local tty1 console, not via sudo, SSH, or a desktop." >&2
+    exit 1
+fi
+if [ ! -r "$config/kiosk-server" ]; then
+    echo "Kiosk is not configured. Run install-on-pi.sh with --kiosk first." >&2
+    exit 1
+fi
+if ! IFS= read -r DEPECHE_MODEP_SERVER < "$config/kiosk-server" || [ -z "$DEPECHE_MODEP_SERVER" ]; then
+    echo "The kiosk server URL is invalid. Rerun install-on-pi.sh with --kiosk --server URL." >&2
+    exit 1
+fi
+export DEPECHE_MODEP_SERVER
+
+state=${XDG_STATE_HOME:-"$HOME/.local/state"}/depeche-modep
+case "$state" in
+    /*) ;;
+    *) echo "XDG_STATE_HOME must be absolute." >&2; exit 1 ;;
+esac
+mkdir -p "$state"
+log=$state/kiosk.log
+if [ -f "$log" ]; then
+    mv -- "$log" "$log.previous"
+fi
+echo "Starting Depeche MODEP kiosk. Log: $log"
+if startx /usr/lib/depeche-modep/kiosk-session -- /usr/bin/Xorg :0 vt1 -keeptty -nolisten tcp -nocursor >"$log" 2>&1; then
+    echo "Kiosk session ended. Log: $log"
+else
+    status=$?
+    echo "Kiosk failed (exit $status). Read $log and the Xorg log referenced there." >&2
+    exit "$status"
+fi

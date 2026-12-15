@@ -500,6 +500,14 @@ class ModepFixture(BaseHTTPRequestHandler):
             self.respond(self.server.metadata_response)
         elif path.path == "/effect/list":
             self.respond([{"uri": "urn:drive", "name": "Drive", "category": ["Distortion"]}])
+        elif path.path.startswith("/effect/preset/load/"):
+            instance = path.path[len("/effect/preset/load/"):]
+            uri = parse_qs(path.query)["uri"][0]
+            self.server.presets[instance] = (uri, 22)
+            self.respond(True)
+            self.server.outgoing.put([
+                f"preset {instance} {uri}", f"param_set {instance} gain 22",
+            ])
         elif path.path.startswith("/effect/add/"):
             instance = path.path[len("/effect/add/"):]
             uri = parse_qs(path.query)["uri"][0]
@@ -538,7 +546,7 @@ class ModepFixture(BaseHTTPRequestHandler):
             if data["asNew"][0] == "1":
                 self.server.bundle = "/boards/saved"
             self.server.saved[self.server.bundle] = (
-                dict(self.server.plugins), list(self.server.connections),
+                dict(self.server.plugins), list(self.server.connections), dict(self.server.presets),
             )
             title = data["title"][0]
             self.server.boards = [
@@ -551,11 +559,13 @@ class ModepFixture(BaseHTTPRequestHandler):
             return
         self.server.bundle = data["bundlepath"][0]
         if self.server.bundle in self.server.saved:
-            plugins, connections = self.server.saved[self.server.bundle]
+            plugins, connections, presets = self.server.saved[self.server.bundle]
             self.server.plugins = dict(plugins)
             self.server.connections = list(connections)
+            self.server.presets = dict(presets)
         else:
             self.server.plugins = {"/graph/drive": "urn:drive"}
+            self.server.presets = {}
             self.server.connections = [
                 ("/graph/capture_1", "/graph/drive/in"),
                 ("/graph/drive/out", "/graph/playback_1"),
@@ -570,7 +580,11 @@ class ModepFixture(BaseHTTPRequestHandler):
             "add_hw_port /graph/playback_1 audio 1 Playback_1 1",
         ]
         for instance, uri in self.server.plugins.items():
-            messages.extend([f"add {instance} {uri} 0 0 0 1 0", f"param_set {instance} gain 8"])
+            messages.append(f"add {instance} {uri} 0 0 0 1 0")
+            preset, value = self.server.presets.get(instance, ("", 8))
+            if preset:
+                messages.append(f"preset {instance} {preset}")
+            messages.append(f"param_set {instance} gain {value}")
         messages.extend(f"connect {source} {target}" for source, target in self.server.connections)
         return messages + ["data_ready 1", "ping", "loading_end -1"]
 
@@ -647,6 +661,7 @@ class ModepIntegrationTests(unittest.TestCase):
             {"bundle": "/boards/one", "title": "One"}, {"bundle": "/boards/two", "title": "Two"},
         ]
         self.server.saved = {}
+        self.server.presets = {}
         self.server.metadata_response = metadata()
         self.server.outgoing = queue.Queue()
         self.server.received = queue.Queue()
@@ -722,6 +737,28 @@ class ModepIntegrationTests(unittest.TestCase):
         state = self.wait_for(lambda state: state.ready and not state.resync_required
                               and state.plugins["/graph/drive"].metadata_loaded)
         self.assertFalse(state.error)
+
+    def test_plugin_preset_http_websocket_save_and_replay(self):
+        from test_presets import PRESET_URI, preset_metadata
+
+        self.wait_for(lambda state: state.ready)
+        self.server.metadata_response = preset_metadata()
+        self.backend.reconnect()
+        self.wait_for(lambda state: state.ready and bool(state.plugins["/graph/drive"].presets))
+        self.backend.load_preset("/graph/drive", PRESET_URI)
+        state = self.wait_for(lambda state: state.ready
+                              and state.plugins["/graph/drive"].values.get("gain") == 22)
+        self.assertEqual(state.plugins["/graph/drive"].preset, PRESET_URI)
+        self.assertTrue(state.modified)
+        self.backend.save_board("Preset board", True)
+        self.wait_for(lambda state: state.ready and state.bundle == "/boards/saved")
+        self.backend.load_board("/boards/one")
+        self.wait_for(lambda state: state.ready and state.bundle == "/boards/one")
+        self.backend.load_board("/boards/saved")
+        state = self.wait_for(lambda state: state.ready and state.bundle == "/boards/saved")
+        self.assertEqual(state.plugins["/graph/drive"].preset, PRESET_URI)
+        self.assertEqual(state.plugins["/graph/drive"].values["gain"], 22)
+        self.assertFalse(state.modified)
 
     def test_add_insert_save_reload_and_explicit_routing_edits(self):
         self.wait_for(lambda state: state.ready)

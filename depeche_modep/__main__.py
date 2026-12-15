@@ -8,6 +8,10 @@ def main() -> None:
     parser.add_argument("--server", help="Actual MOD-UI base URL, e.g. http://modep.local")
     parser.add_argument("--size", default="800x480", help="Window size WIDTHxHEIGHT")
     parser.add_argument("--fullscreen", action="store_true")
+    parser.add_argument(
+        "--input-mode", choices=("auto", "x11"), default="auto",
+        help="Use only X11 pointer input in kiosk mode; auto preserves native input providers",
+    )
     args = parser.parse_args()
     if args.backend == "modep" and not args.server:
         parser.error("--server is required with --backend modep")
@@ -32,6 +36,10 @@ def main() -> None:
     Config.set("graphics", "height", str(height))
     Config.set("graphics", "fullscreen", "auto" if args.fullscreen else "0")
     Config.set("kivy", "keyboard_mode", "systemanddock" if args.fullscreen else "system")
+    if args.input_mode == "x11":
+        # X11 already delivers touch as pointer events; native providers duplicate it.
+        for provider in Config.options("input"):
+            Config.remove_option("input", provider)
     Config.set("input", "mouse", "mouse,disable_multitouch")
 
     from .ui import PedalboardApp

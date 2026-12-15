@@ -36,6 +36,7 @@ MUTED = (0.55, 0.62, 0.70, 1)
 ACCENT = (0.20, 0.83, 0.72, 1)
 WARNING = (1, 0.56, 0.34, 1)
 ERROR = (0.96, 0.35, 0.35, 1)
+PRESET_PAGE_SIZE = 20
 CATEGORIES = {
     "Distortion": (0.97, 0.62, 0.27, 1),
     "Delay": (0.25, 0.68, 0.96, 1),
@@ -456,6 +457,10 @@ class PedalboardApp(App):
         self.controls: Dict[str, ParameterControl] = {}
         self.plugin_bypass: Optional[Button] = None
         self.board_popup: Optional[Popup] = None
+        self.preset_popup: Optional[Popup] = None
+        self.preset_signature = None
+        self.preset_page = 0
+        self.preset_page_count = 1
         self.parameter_page = 0
         self.page_size = 4
         self.page_count = 1
@@ -512,6 +517,7 @@ class PedalboardApp(App):
         self.reconnect_button.set_status("retry", TEXT)
         self.previous_button = button("Previous", lambda _: self.change_parameter_page(-1))
         self.next_button = button("Next", lambda _: self.change_parameter_page(1))
+        self.presets_button = button("Presets", lambda _: self.show_presets())
         self.page_label = label(size=16, halign="center", valign="middle",
                                 size_hint_x=None, width=dp(74))
         self.drop_button = None
@@ -588,6 +594,11 @@ class PedalboardApp(App):
         narrow = self.scroll.width < dp(600)
         self.previous_button.text = "Prev" if narrow else "Previous"
         self.routes_button.font_size = dp(14) if editing and narrow else dp(17)
+        self.presets_button.font_size = dp(14) if narrow else dp(17)
+        self.presets_button.disabled = (
+            plugin is None or not editing or not self.state.ready
+            or self.state.resync_required or not plugin.metadata_loaded
+        )
         self.page_label.text = f"{self.parameter_page + 1} of {self.page_count}"
         self.previous_button.disabled = self.parameter_page == 0
         self.next_button.disabled = self.parameter_page + 1 >= self.page_count
@@ -617,6 +628,8 @@ class PedalboardApp(App):
                 self.plugin_bypass.text = "BYPASSED" if plugin.displayed_bypass else "ACTIVE"
         if self.board_popup is not None and not self.state.ready:
             self.board_popup.dismiss()
+        if self.preset_popup is not None:
+            self._preset_choices()
         if self.catalog_popup is not None:
             catalog_signature = (
                 tuple(self.state.catalog), self.state.catalog_loading, self.state.ready,
@@ -655,7 +668,7 @@ class PedalboardApp(App):
         self.footer.clear_widgets()
         if self.view == "plugin":
             footer_widgets = (
-                self.effects_button, self.routes_button, self.previous_button,
+                self.effects_button, self.routes_button, self.presets_button, self.previous_button,
                 self.page_label, self.next_button,
             )
         elif self.view == "board":
@@ -846,6 +859,112 @@ class PedalboardApp(App):
         if self.state.ready:
             plugin = self.state.plugins[instance]
             self.backend.set_parameter(instance, ":bypass", float(not plugin.displayed_bypass))
+
+    def show_presets(self):
+        plugin = self.state.plugins.get(self.selected)
+        if plugin is None or self.view != "plugin":
+            return
+        if self.preset_popup is not None:
+            self.preset_popup.dismiss()
+        popup, self.preset_choices = self._choices_popup(f"{plugin.name} presets")
+        self.preset_popup = popup
+        self._preset_context = (self.state.bundle, plugin.instance, plugin.uri)
+        self.preset_signature = None
+        self.preset_page = 0
+        self.preset_search = TextInput(
+            hint_text="Search presets", multiline=False, font_size=dp(17),
+            size_hint_y=None, height=dp(48),
+        )
+        self.preset_message = wrapped_label(size=15)
+        popup.content.add_widget(self.preset_search, index=1)
+        popup.content.add_widget(self.preset_message, index=2)
+        navigation = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(8))
+        self.preset_previous = button("Previous", lambda _: self._change_preset_page(-1))
+        self.preset_next = button("Next", lambda _: self._change_preset_page(1))
+        self.preset_page_label = label(size=15)
+        for widget in (self.preset_previous, self.preset_page_label, self.preset_next):
+            navigation.add_widget(widget)
+        popup.content.add_widget(navigation)
+        def search_changed(*_):
+            self.preset_page = 0
+            self._preset_choices()
+        self.preset_search.bind(text=search_changed)
+        popup.bind(on_dismiss=lambda _: setattr(self, "preset_popup", None))
+        self._track_route_popup(popup)
+        self._preset_choices()
+        popup.open()
+
+    def _preset_choices(self):
+        if self.preset_popup is None:
+            return
+        bundle, instance, uri = self._preset_context
+        plugin = self.state.plugins.get(instance)
+        if (self.state.bundle != bundle or self.view != "plugin" or self.selected != instance
+                or plugin is None or plugin.uri != uri):
+            self.preset_popup.dismiss()
+            return
+        signature = (
+            plugin.presets, plugin.preset, self.state.ready, self.state.resync_required,
+            self.preset_search.text, self.preset_page,
+        )
+        if signature == self.preset_signature:
+            return
+        self.preset_signature = signature
+        available = self.state.ready and not self.state.resync_required
+        if self.state.resync_required:
+            self.preset_message.text = "Resync required. Close this list and tap Resync before loading presets."
+        elif not self.state.ready:
+            self.preset_message.text = "Disconnected or busy. Reconnect before loading a preset."
+        else:
+            name = next((preset.name for preset in plugin.presets if preset.uri == plugin.preset),
+                        "Preset not in this list" if plugin.preset else "None reported")
+            self.preset_message.text = f"Last selected: {name}\nLoading replaces this pedal's settings."
+        self.preset_choices.clear_widgets()
+        query = self.preset_search.text.casefold().strip()
+        matches = sorted(
+            (preset for preset in plugin.presets
+             if query in (preset.name + " " + preset.uri).casefold()),
+            key=lambda preset: (preset.name.casefold(), preset.uri),
+        )
+        self.preset_page_count = max(1, (len(matches) + PRESET_PAGE_SIZE - 1) // PRESET_PAGE_SIZE)
+        self.preset_page = min(self.preset_page, self.preset_page_count - 1)
+        self.preset_signature = signature[:-1] + (self.preset_page,)
+        self.preset_page_label.text = f"{self.preset_page + 1} of {self.preset_page_count}"
+        self.preset_previous.disabled = self.preset_page == 0
+        self.preset_next.disabled = self.preset_page + 1 >= self.preset_page_count
+        start = self.preset_page * PRESET_PAGE_SIZE
+        for preset in matches[start:start + PRESET_PAGE_SIZE]:
+            choice = button(
+                preset.name, lambda _, preset=preset: self._choose_preset(instance, preset),
+                size_hint_y=None, height=dp(60),
+            )
+            choice.disabled = not available
+            self.preset_choices.add_widget(choice)
+        if not self.preset_choices.children:
+            self.preset_choices.add_widget(wrapped_label(
+                "No presets exposed by MODEP. Install or save LV2 presets in MODEP, then Resync. "
+                "Raw DX7 cartridge import is not supported here."
+                if not plugin.presets else "No matching presets.",
+            ))
+        self.preset_choices.parent.scroll_y = 1
+
+    def _change_preset_page(self, direction):
+        self.preset_page = max(0, min(self.preset_page_count - 1, self.preset_page + direction))
+        self._preset_choices()
+
+    def _choose_preset(self, instance, preset):
+        if self.preset_popup is None:
+            return
+        if not self.state.ready or self.state.resync_required:
+            self._preset_choices()
+            return
+        self.preset_popup.dismiss()
+        self._confirm(
+            "Load preset",
+            f"Load {preset.name}? This replaces the selected pedal's settings and can change "
+            "or interrupt sound. Unsaved settings for this pedal will be lost.",
+            lambda: self.backend.load_preset(instance, preset.uri),
+        )
 
     def _header_action(self, _):
         if self.view != "plugin":

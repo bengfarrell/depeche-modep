@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+
+: "${DEPECHE_MODEP_SERVER:?Kiosk server URL is missing; use depeche-modep-kiosk.}"
+
+if ! xset s off; then
+    echo "Warning: could not disable the X11 screen saver." >&2
+fi
+if ! xset -dpms; then
+    echo "Warning: could not disable DPMS; this display may not support it." >&2
+fi
+
+export SDL_VIDEODRIVER=x11
+export KIVY_WINDOW=sdl2
+exec depeche-modep --backend modep --server "$DEPECHE_MODEP_SERVER" --fullscreen --input-mode x11

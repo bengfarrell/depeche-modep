@@ -50,7 +50,13 @@ class SaveBoard:
     as_new: bool
 
 
-Edit = Union[AddPlugin, AddPlugins, ConnectPorts, RewirePorts, RemovePlugin, SaveBoard]
+@dataclass(frozen=True)
+class LoadPreset:
+    instance: str
+    uri: str
+
+
+Edit = Union[AddPlugin, AddPlugins, ConnectPorts, RewirePorts, RemovePlugin, SaveBoard, LoadPreset]
 
 
 class Backend(Protocol):
@@ -59,6 +65,7 @@ class Backend(Protocol):
     def reconnect(self) -> None: ...
     def load_board(self, bundle: str) -> None: ...
     def set_parameter(self, instance: str, symbol: str, value: float) -> None: ...
+    def load_preset(self, instance: str, uri: str) -> None: ...
     def refresh_catalog(self) -> None: ...
     def inspect_plugin(self, uri: str) -> str: ...
     def add_plugin(self, uri: str, edge: Optional[Tuple[str, str]] = None,

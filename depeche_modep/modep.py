@@ -13,7 +13,7 @@ from uuid import uuid4
 
 import websocket
 
-from .backend import AddPlugin, AddPlugins, ConnectPorts, Edit, Listener, Publisher, RemovePlugin, RewirePorts, SaveBoard
+from .backend import AddPlugin, AddPlugins, ConnectPorts, Edit, Listener, LoadPreset, Publisher, RemovePlugin, RewirePorts, SaveBoard
 from .model import InstalledPlugin, Pedalboard, Plugin, PluginWiring, State
 from .protocol import ProtocolError, apply_message, apply_metadata
 from .routing import connection_ports, new_plugin_position, plugin_connections, rewire_connections
@@ -129,6 +129,9 @@ class ModepBackend(Publisher):
 
     def save_board(self, title: str, as_new: bool) -> None:
         self._queue_edit(SaveBoard(title, as_new))
+
+    def load_preset(self, instance: str, uri: str) -> None:
+        self._queue_edit(LoadPreset(instance, uri))
 
     def _set_error(self, message: str) -> None:
         if self._edit_warning:
@@ -434,6 +437,8 @@ class ModepBackend(Publisher):
             if edit.instance not in self.state.plugins:
                 raise ValueError("The selected pedal no longer exists")
             self._remove_plugin(edit.instance)
+        elif isinstance(edit, LoadPreset):
+            self._load_preset(edit.instance, edit.uri)
         elif isinstance(edit, SaveBoard):
             if not edit.title.strip():
                 raise ValueError("Enter a pedalboard name")
@@ -449,6 +454,27 @@ class ModepBackend(Publisher):
                 item for item in self.state.boards if item.bundle != board.bundle
             ] + [board]
             self.state.modified = False
+
+    def _load_preset(self, instance: str, uri: str) -> None:
+        if self.state.resync_required:
+            raise ValueError("Tap Resync before loading a preset")
+        plugin = self.state.plugins.get(instance)
+        if plugin is None or not plugin.metadata_loaded:
+            raise ValueError("The selected pedal is no longer available")
+        if not any(preset.uri == uri for preset in plugin.presets):
+            raise ValueError("The selected preset is not available for this pedal")
+        route = "effect/preset/load/" + quote(instance, safe="/") + "?" + urlencode({"uri": uri})
+        try:
+            if self._http(route) is not True:
+                raise ProtocolError(f"MODEP did not confirm loading the preset for {plugin.name}")
+        except NETWORK_ERRORS + DATA_ERRORS:
+            self._edit_warning = (
+                "Preset loading may have partially applied. Tap Resync before further pedalboard edits."
+            )
+            self.state.resync_required = True
+            raise
+        plugin.preset = uri
+        self.state.modified = True
 
     def _connection(self, source: str, target: str, disconnect: bool = False) -> None:
         action = "disconnect" if disconnect else "connect"

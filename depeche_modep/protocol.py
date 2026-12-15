@@ -3,7 +3,7 @@
 import math
 from typing import Callable, Dict, Any, Optional
 
-from .model import Plugin, Port, State, parameters_from_metadata
+from .model import Plugin, Port, State, parameters_from_metadata, presets_from_metadata
 
 
 class ProtocolError(ValueError):
@@ -40,6 +40,7 @@ def apply_metadata(plugin: Plugin, metadata: Dict[str, Any]) -> None:
                     raise ValueError("Plugin port names must be strings")
                 ports.append(Port(plugin.instance + "/" + symbol, name, kind, direction == "input"))
     plugin.ports = tuple(ports)
+    plugin.presets = presets_from_metadata(metadata)
     plugin.metadata_loaded = True
 
 
@@ -84,6 +85,15 @@ def apply_message(state: State, message: str, send: Callable[[str], None]) -> Op
             state.hardware_ports[path] = Port(path, name.replace("_", " "), kind, bool(int(incoming)))
         elif command == "remove_hw_port":
             state.hardware_ports.pop(body, None)
+        elif command == "preset":
+            instance, separator, uri = body.partition(" ")
+            if not separator or any(
+                char.isspace() or ord(char) < 32 or ord(char) == 127 for char in uri
+            ):
+                raise ValueError("Invalid preset event")
+            state.plugins[instance].preset = "" if uri == "null" else uri
+            if not state.loading:
+                state.modified = True
         elif command == "param_set":
             instance, symbol, raw = body.split()
             value = float(raw)

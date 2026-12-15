@@ -56,6 +56,12 @@ class Parameter:
         return f"{number} {self.unit}".strip()
 
 
+@dataclass(frozen=True)
+class PluginPreset:
+    uri: str
+    name: str
+
+
 @dataclass
 class Plugin:
     instance: str
@@ -71,6 +77,8 @@ class Plugin:
     sent: Dict[str, float] = field(default_factory=dict)
     metadata_loaded: bool = False
     ports: Tuple["Port", ...] = ()
+    presets: Tuple[PluginPreset, ...] = ()
+    preset: str = ""
 
     def displayed_value(self, symbol: str) -> float:
         return self.sent.get(symbol, self.values.get(symbol, self.parameters[symbol].default))
@@ -146,6 +154,27 @@ class State:
         ports = dict(self.hardware_ports)
         ports.update((port.path, port) for plugin in self.plugins.values() for port in plugin.ports)
         return ports
+
+
+def presets_from_metadata(metadata: Dict[str, Any]) -> Tuple[PluginPreset, ...]:
+    raw = metadata.get("presets", [])
+    if not isinstance(raw, list):
+        raise ValueError("Plugin presets must be an array")
+    presets = []
+    seen = set()
+    for item in raw:
+        if not isinstance(item, dict):
+            raise ValueError("Plugin presets must be objects")
+        uri, name = item.get("uri"), item.get("label")
+        if (not isinstance(uri, str) or not uri
+                or any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in uri)
+                or not isinstance(name, str) or not name.strip()):
+            raise ValueError("Plugin presets must have a valid URI and label")
+        if uri in seen:
+            raise ValueError(f"Duplicate plugin preset URI: {uri}")
+        seen.add(uri)
+        presets.append(PluginPreset(uri, name))
+    return tuple(presets)
 
 
 def parameters_from_metadata(metadata: Dict[str, Any]) -> Dict[str, Parameter]:

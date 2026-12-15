@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+
+if [ "$1" = purge ]; then
+    rm -rf -- /opt/depeche-modep/venv
+    if [ -d /opt/depeche-modep ]; then
+        rmdir --ignore-fail-on-non-empty /opt/depeche-modep
+    fi
+fi

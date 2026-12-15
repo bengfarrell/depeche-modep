@@ -64,6 +64,28 @@ Each header item has a rounded background enclosing its icon and any value.
 Icons use lighter half-width strokes. Action badges retain touch feedback;
 the JACK load and xruns badges do not open a modal or respond as buttons.
 
+## Plugin presets and Dexed voices
+
+Open a pedal's controls and tap **Presets** in the footer. Search by name, or
+use **Previous / Next** to browse the installed presets in groups of 20.
+Only one page of buttons is built at a time to keep large Dexed libraries
+manageable on the Pi. Choose a preset and **Confirm** to replace that pedal's
+settings. This can change or interrupt sound; use safe listening levels.
+Browsing or closing the list does not change anything.
+
+The list comes from MODEP's LV2 plugin metadata and supports both instrument
+voices (including Dexed) and effect presets. It only lists presets already
+installed and exposed by MODEP; it does not download voices or import raw DX7
+SysEx/cartridge files. An empty list explains this explicitly. After installing
+or saving presets through MODEP, use **Resync** to reread the metadata.
+
+**Last selected** identifies the last reported/loaded preset, not a guarantee
+that all controls still match it after further edits. MODEP's parameter events
+update the controls after loading; the app does not replace them with guessed
+defaults. Use the header's **Save** action to retain the selected voice and
+other changes in the pedalboard. Creating or overwriting plugin presets remains
+in MODEP's web UI. The offline synth demo includes three silent example presets.
+
 ## Building a pedalboard
 
 - Tap **+** on a connection to open the pedal browser directly. Choose a pedal,
@@ -171,6 +193,7 @@ press Enter or tap outside the field to dismiss it.
 - A visual Pedalboard workspace, pedal-first insertion, guided channel/instrument
   setup, physical I/O selection, advanced port wiring, removal, and saving through both backends.
 - Pedalboard selection, effect overview, and bypass.
+- Searchable, paged LV2 plugin preset selection with confirmed loading.
 - Generic numeric, logarithmic, integer, toggle, and enumeration controls.
 - Paged pedal settings with stable control order and no scrolling.
 - One MODEP backend for local and Wi-Fi operation, with background networking,
@@ -190,7 +213,11 @@ against your installed version before relying on it live. It uses HTTP
 `/effect/get`, and the text protocol at `/websocket`.
 Editing additionally uses HTTP GET `/effect/list`, `/effect/add/...`,
 `/effect/remove/...`, `/effect/connect/...`, `/effect/disconnect/...`, and
-POST `/pedalboard/save`.
+`/effect/preset/load/...?uri=...`, and POST `/pedalboard/save`. Plugin preset lists
+come from `/effect/get`; WebSocket `preset` and `param_set` events reconcile
+the selected preset and control values, including changes from other clients.
+If loading cannot be confirmed, it may have partially applied; a visible
+warning requires explicit **Resync** before further pedalboard edits.
 
 HTTP editing acknowledgments and WebSocket state describe MODEP's control state,
 not an independently verified JACK audio graph. In the inspected fork,
@@ -221,16 +248,142 @@ never falls back to the mock. Exiting closes only the UI connection; it does not
 stop audio services. The installed MODEP's last-client lifecycle still needs
 hardware validation.
 
+## Install or update on Patchbox OS / Raspberry Pi OS
+
+An internet-connected installer is available for Debian-based Pi systems with
+**system Python 3.9 or newer**. Choose a minimal X11 kiosk (no desktop environment)
+or launch inside an existing desktop. It installs this controller, not MODEP,
+plugins, or an audio engine. Older Patchbox images with Python 3.7 are not supported
+by this installer; do not replace their system Python.
+
+Build on your Mac or Linux development machine (Python 3.9+, no Debian tools or
+Docker required):
+
+```sh
+python3 scripts/build-deb.py --revision 4
+scp dist/depeche-modep_0.1.0-4_all.deb dist/install-on-pi.sh YOUR_USER@YOUR_PI:~/
+```
+
+The app version comes from `pyproject.toml`. Increment `--revision` for each
+iteration, then copy both artifacts again. The package is architecture-independent;
+the installer downloads Python dependencies for the Pi's architecture.
+
+On the Pi, run **as your normal console-login user, not with sudo**:
+
+```sh
+bash ~/install-on-pi.sh ~/depeche-modep_0.1.0-4_all.deb \
+  --kiosk --server http://127.0.0.1
+```
+
+Use the actual MOD-UI address, including its port when needed. Installation can
+run over SSH; the graphical session itself must start at the local console.
+Use `--autostart` instead of `--kiosk` for a desktop installation. These flags are
+mutually exclusive; choosing one disables this app's other startup mode.
+Omit both flags and `--server` to update without changing existing startup settings.
+
+The script requests sudo to install the local `.deb` and OS dependencies via apt,
+then installs Kivy and the app from PyPI/local package sources into a private
+`/opt/depeche-modep/venv`. Internet access is required, including during updates.
+Only run installer/package files you trust. Run the companion script for every
+update: installing the `.deb` alone does not prepare/update the Python runtime.
+Installation failures are reported; updates are not transactional and a failed
+update may require rerunning the installer. Close the controller before updating.
+MODEP audio services are not restarted or reconfigured. The script does not
+reconfigure the kernel/display driver, enable autologin, or reboot the Pi.
+
+### Console kiosk (recommended for a dedicated touchscreen)
+
+Keep **Console Autologin** enabled for the installer user on **tty1**. If the Pi
+already boots to a terminal logged in as that user, leave this setting alone.
+Otherwise select Console Autologin in `sudo raspi-config` or Patchbox's
+boot-environment settings. Do not select Desktop Autologin for kiosk mode.
+
+`--kiosk` installs Xorg, libinput touchscreen support, Mesa rendering dependencies,
+and X11 startup utilities without their recommended desktop packages. It adds
+an idempotent, marked login hook to the user's active login profile (`.bash_profile`,
+`.bash_login`, or `.profile` for bash; `.profile` for sh/dash). Other login shells
+are rejected explicitly. The original profile is backed up once with the suffix
+`.depeche-modep.bak`; existing profile content is preserved.
+
+At the next tty1 login, this hook starts **only X11 and the fullscreen app**:
+no desktop shell, window manager, panel, display manager, or browser. X11 TCP
+listening, its cursor, and supported screen-blanking features are disabled.
+SSH logins, other consoles, and existing graphical sessions do not start a kiosk.
+The app automatically reconnects while MODEP starts.
+
+The kiosk launcher passes `--input-mode x11`: touch arrives only through X11's
+pointer events, not also through Kivy's direct Linux input-device providers.
+This prevents duplicate taps that can close dropdowns immediately or skip
+parameter pages. The override is process-local; it does not rewrite your Kivy
+configuration. Ordinary launches keep `--input-mode auto` and their existing
+native providers. Use `--input-mode x11` when manually launching inside the same
+X11 environment if needed; it is not intended for direct-device/DRM deployments.
+
+To try it immediately, run this at the Pi's **local tty1 console**, not over SSH:
+
+```sh
+depeche-modep-kiosk
+```
+
+Or reboot after installation to exercise automatic startup. Closing the app or
+a startup failure returns to the console; it is deliberately not a crash/restart
+loop. Custom profile commands that exit or replace the shell before the appended
+hook can prevent startup.
+
+Kiosk output goes to `~/.local/state/depeche-modep/kiosk.log` (or
+`$XDG_STATE_HOME/depeche-modep/kiosk.log`); one previous log is retained. For Xorg
+failures, also read the Xorg log referenced there. Verify the Kivy log reports
+the expected GPU renderer, not unintended software rendering. Display/touch
+rotation and a working KMS driver still depend on the Pi's existing setup.
+Do not run the kiosk as root or loosen device permissions to bypass an error.
+
+To disable kiosk startup from SSH or a console, without stopping an active app:
+
+```sh
+depeche-modep-kiosk --disable
+```
+
+This removes the per-user `~/.config/depeche-modep/kiosk-server` file (or uses
+`$XDG_CONFIG_HOME`), leaving the login hook inactive. Rerunning the installer with
+`--kiosk` re-enables it. To remove the hook entirely, delete the marked
+`BEGIN depeche-modep kiosk` / `END depeche-modep kiosk` block from the login profile.
+
+### Existing desktop
+
+Install with `--autostart` and enable **Desktop Autologin** for the same user.
+This creates `~/.config/autostart/depeche-modep.desktop` (or uses
+`$XDG_CONFIG_HOME`) and disables any configured kiosk hook. To test manually from
+a terminal inside that desktop:
+
+```sh
+depeche-modep --backend modep --server http://127.0.0.1 --fullscreen
+```
+
+Remove the `.desktop` file to disable desktop autostart.
+
+If Kivy must build from source instead of using a wheel, additional development
+dependencies may be necessary; use the Kivy instructions linked below for your
+OS/architecture. Packaging and scripted checks do not replace testing the actual
+Pi's display, touch input, and MODEP connection.
+
+To uninstall, disable the chosen startup mode, then run
+`sudo apt-get purge depeche-modep`. Purge also removes the private Python runtime.
+Per-user configuration, profile backups, logs, and Kivy settings remain in your
+home directory. A leftover kiosk hook is inactive once its launcher is removed.
+Removing this controller does not remove MODEP or the installed X11 dependencies.
+
 ## Pi display setup
 
-Start from a working graphical session with the display and touch input already
-configured. Use Kivy's SDL2 provider and verify hardware-accelerated rendering.
+Use either the minimal X11 kiosk above or a working graphical desktop, with
+the display and touch input configured. Use Kivy's SDL2 provider and verify
+hardware-accelerated rendering.
 Do not use old Pi 1-3 DispmanX/`egl_rpi` instructions on Pi 5.
 
 Pi OS may require SDL2/OpenGL and input dependencies if wheels are unavailable;
 follow the [Kivy installation documentation](https://kivy.org/doc/stable/installation/installation-rpi.html)
 for the installed OS. Do not alter the working MODEP audio setup just to launch
-this controller. Autostart and direct KMS/DRM deployment are not implemented yet.
+this controller. Minimal X11 kiosk and desktop autostart are supported; direct
+KMS/DRM deployment is not implemented.
 
 ## Development
 
